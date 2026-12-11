@@ -7475,7 +7475,12 @@ fn loudness_gain(loudness_db: Option<f64>) -> Option<f64> {
 
 /// This window draws music videos with mpv (nativevideo.rs) rather than a `<video>` element.
 pub fn native_video() -> bool {
-    #[cfg(any(target_os = "linux", windows))]
+    // Windows: the picture stays in the page's own <video> element. With mpv drawing it under the
+    // window the page never holds the frames, so nothing in the page (the glass background in
+    // GlassBackdrop) can follow the video's colours. Delete this line to go back to mpv.
+    #[cfg(windows)]
+    return false;
+    #[cfg(target_os = "linux")]
     return crate::nativevideo::available();
     #[cfg(not(any(target_os = "linux", windows)))]
     false

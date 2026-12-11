@@ -392,6 +392,7 @@
      (docs/UI-PERFORMANCE.md). -->
 {#snippet tabs()}
 	<div
+		id="side-panel"
 		class="flex min-h-0 flex-col {big
 			? 'flex-1'
 			: `w-full md:w-[22rem] xl:w-[26rem] ${stage ? 'border-l border-foreground/10 bg-background/55' : ''}`} {stage

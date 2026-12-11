@@ -1,0 +1,483 @@
+diff --git a/src-tauri/src/commands.rs b/src-tauri/src/commands.rs
+index 605af65..4cbcd06 100644
+--- a/src-tauri/src/commands.rs
++++ b/src-tauri/src/commands.rs
+@@ -296,7 +296,7 @@ pub async fn get_queue(state: St<'_>) -> Result<serde_json::Value, String> {
+ /// `visitor_data`) and internal blobs (`queue_json`, `queue_index`, `queue_position`) never cross
+ /// into the webview: they'd otherwise ship the login credential to the renderer on every open, and
+ /// the webview can't overwrite them either.
+-pub(crate) const UI_SETTINGS: [&str; 34] = [
++pub(crate) const UI_SETTINGS: [&str; 36] = [
+     "volume",
+     "proxy",
+     "quality",
+@@ -319,6 +319,8 @@ pub(crate) const UI_SETTINGS: [&str; 34] = [
+     "update_channel",
+     "lyrics_providers",
+     "lyrics_prefer_words",
++    "deepl_key",
++    "deepl_lang",
+     "music_videos",
+     "videos_first",
+     "ambient_light",
+diff --git a/src-tauri/src/db.rs b/src-tauri/src/db.rs
+index 1e32196..b0044e2 100644
+--- a/src-tauri/src/db.rs
++++ b/src-tauri/src/db.rs
+@@ -978,6 +978,49 @@ impl Db {
+         );
+     }
+ 
++    // --- lyric translations (deepl.rs) -------------------------------------------------------
++
++    const TRANSLATION_SCHEMA: &'static str = "CREATE TABLE IF NOT EXISTS translation_cache (
++        video_id TEXT NOT NULL,
++        lang     TEXT NOT NULL,
++        fp       TEXT NOT NULL,
++        lines    TEXT NOT NULL,
++        PRIMARY KEY (video_id, lang)
++    )";
++
++    /// The kept translation of a song's lines, one entry per line, if it was made for these exact
++    /// lyrics (`fp`) in this language.
++    pub fn get_translation(
++        &self,
++        video_id: &str,
++        lang: &str,
++        fp: &str,
++    ) -> Option<Vec<Option<String>>> {
++        let conn = self.0.lock().unwrap();
++        let _ = conn.execute_batch(Self::TRANSLATION_SCHEMA);
++        let (stored_fp, json): (String, String) = conn
++            .query_row(
++                "SELECT fp, lines FROM translation_cache WHERE video_id = ?1 AND lang = ?2",
++                rusqlite::params![video_id, lang],
++                |r| Ok((r.get(0)?, r.get(1)?)),
++            )
++            .ok()?;
++        if stored_fp != fp {
++            return None;
++        }
++        serde_json::from_str(&json).ok()
++    }
++
++    pub fn put_translation(&self, video_id: &str, lang: &str, fp: &str, lines: &[Option<String>]) {
++        let Ok(json) = serde_json::to_string(lines) else { return };
++        let conn = self.0.lock().unwrap();
++        let _ = conn.execute_batch(Self::TRANSLATION_SCHEMA);
++        let _ = conn.execute(
++            "INSERT OR REPLACE INTO translation_cache(video_id, lang, fp, lines) VALUES(?1, ?2, ?3, ?4)",
++            rusqlite::params![video_id, lang, fp, json],
++        );
++    }
++
+     // --- listening history (the stats page, #396, and the On Repeat playlist) -----------------
+ 
+     /// Count a play: the song's latest metadata into `listen_songs` and a `listens` row holding the
+diff --git a/src-tauri/src/deepl.rs b/src-tauri/src/deepl.rs
+new file mode 100644
+index 0000000..29a15db
+--- /dev/null
++++ b/src-tauri/src/deepl.rs
+@@ -0,0 +1,203 @@
++//! Lyric translation through DeepL (Spanish by default).
++//!
++//! Only runs when the user has pasted a DeepL API key in Settings ▸ Playback ▸ Lyrics
++//! (`deepl_key`); without one this module does nothing. A song whose source already sent its own
++//! translation (Netease) is left alone.
++//!
++//! What it costs: DeepL Free allows 500 000 characters a month. A song is translated once and the
++//! result is kept in `translation_cache`, so playing it again spends nothing. Within a song each
++//! distinct line is sent once, so a repeated chorus is billed once. Lines with no letters ("♪")
++//! are not sent. A line DeepL detects as already being in the target language gets no translation.
++//!
++//! When DeepL refuses (bad key, quota used up, no network), translation pauses for ten minutes
++//! instead of failing again on every song, and the lyrics show as they always did.
++
++use std::collections::HashMap;
++use std::sync::atomic::{AtomicI64, Ordering};
++use std::sync::LazyLock;
++use std::time::Duration;
++
++use serde::Deserialize;
++
++use crate::lyrics::Lyrics;
++use crate::state::AppState;
++
++/// Texts per request. The request body itself must stay under DeepL's 128 KiB.
++const BATCH_MAX_TEXTS: usize = 40;
++const BATCH_MAX_BYTES: usize = 100 * 1024;
++const PAUSE_SECS: i64 = 600;
++
++static PAUSED_UNTIL: AtomicI64 = AtomicI64::new(0);
++/// One translation at a time: the lyrics view, theater mode and the mini player can all ask for
++/// the same song at once, and without this each would pay DeepL for it.
++static GATE: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
++
++#[derive(Deserialize)]
++struct Response {
++    translations: Vec<Item>,
++}
++
++#[derive(Deserialize)]
++struct Item {
++    text: String,
++    #[serde(default)]
++    detected_source_language: String,
++}
++
++/// Free keys end in `:fx` and live on a different host from Pro keys.
++fn endpoint(key: &str) -> &'static str {
++    if key.ends_with(":fx") {
++        "https://api-free.deepl.com/v2/translate"
++    } else {
++        "https://api.deepl.com/v2/translate"
++    }
++}
++
++/// FNV-1a over the lines, so a cached translation is dropped when the song's lyrics change
++/// (another source picked, a nudge to the text) instead of landing on the wrong lines.
++fn fingerprint(lyrics: &Lyrics) -> String {
++    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
++    for line in &lyrics.lines {
++        for b in line.text.bytes().chain(std::iter::once(0u8)) {
++            h ^= u64::from(b);
++            h = h.wrapping_mul(0x0000_0100_0000_01b3);
++        }
++    }
++    format!("{h:016x}")
++}
++
++fn translatable(text: &str) -> bool {
++    text.chars().any(char::is_alphabetic)
++}
++
++fn apply(lyrics: &mut Lyrics, per_line: &[Option<String>]) {
++    if per_line.len() != lyrics.lines.len() {
++        return;
++    }
++    for (line, t) in lyrics.lines.iter_mut().zip(per_line) {
++        line.translation = t.clone();
++    }
++}
++
++fn now_secs() -> i64 {
++    std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map(|d| d.as_secs() as i64)
++        .unwrap_or(0)
++}
++
++/// Put a translation under each line of `lyrics`, from the cache or from DeepL.
++pub async fn fill(state: &AppState, video_id: &str, lyrics: &mut Lyrics) {
++    if lyrics.instrumental
++        || lyrics.lines.is_empty()
++        || lyrics.lines.iter().any(|l| l.translation.is_some())
++    {
++        return;
++    }
++    let key = match state.db.get_setting("deepl_key") {
++        Some(k) if !k.trim().is_empty() => k.trim().to_owned(),
++        _ => return,
++    };
++    let lang = state
++        .db
++        .get_setting("deepl_lang")
++        .map(|l| l.trim().to_uppercase())
++        .filter(|l| !l.is_empty())
++        .unwrap_or_else(|| "ES".into());
++    let fp = fingerprint(lyrics);
++
++    if let Some(cached) = state.db.get_translation(video_id, &lang, &fp) {
++        apply(lyrics, &cached);
++        return;
++    }
++    if now_secs() < PAUSED_UNTIL.load(Ordering::Relaxed) {
++        return;
++    }
++    let _turn = GATE.lock().await;
++    // Another caller may have finished this song while we waited for the gate.
++    if let Some(cached) = state.db.get_translation(video_id, &lang, &fp) {
++        apply(lyrics, &cached);
++        return;
++    }
++
++    let mut wanted: Vec<String> = Vec::new();
++    for line in &lyrics.lines {
++        let t = line.text.trim();
++        if translatable(t) && !wanted.iter().any(|w| w == t) {
++            wanted.push(t.to_owned());
++        }
++    }
++    if wanted.is_empty() {
++        return;
++    }
++    match translate(&key, &lang, &wanted).await {
++        Ok(map) => {
++            let per_line: Vec<Option<String>> =
++                lyrics.lines.iter().map(|l| map.get(l.text.trim()).cloned()).collect();
++            state.db.put_translation(video_id, &lang, &fp, &per_line);
++            apply(lyrics, &per_line);
++        }
++        Err(e) => {
++            eprintln!("[deepl] {e}; translation paused for {PAUSE_SECS}s");
++            PAUSED_UNTIL.store(now_secs() + PAUSE_SECS, Ordering::Relaxed);
++        }
++    }
++}
++
++/// `text → translation` for every text DeepL translated. Texts it found already in the target
++/// language, or returned unchanged, are left out.
++async fn translate(
++    key: &str,
++    lang: &str,
++    wanted: &[String],
++) -> Result<HashMap<String, String>, String> {
++    let target_base = lang.split('-').next().unwrap_or(lang);
++    let mut out = HashMap::new();
++    let mut i = 0;
++    while i < wanted.len() {
++        let mut j = i;
++        let mut bytes = 0;
++        while j < wanted.len()
++            && j - i < BATCH_MAX_TEXTS
++            && bytes + wanted[j].len() <= BATCH_MAX_BYTES
++        {
++            bytes += wanted[j].len();
++            j += 1;
++        }
++        if j == i {
++            j = i + 1;
++        }
++        let chunk = &wanted[i..j];
++        let body = serde_json::to_vec(&serde_json::json!({ "text": chunk, "target_lang": lang }))
++            .map_err(|e| e.to_string())?;
++        let resp = crate::http::client()
++            .post(endpoint(key))
++            .header("Authorization", format!("DeepL-Auth-Key {key}"))
++            .header("Content-Type", "application/json")
++            .timeout(Duration::from_secs(10))
++            .body(body)
++            .send()
++            .await
++            .map_err(|e| e.to_string())?;
++        let status = resp.status();
++        if !status.is_success() {
++            // 403: bad key. 456: this month's characters are used up. Neither is worth a retry.
++            return Err(format!("DeepL answered {status}"));
++        }
++        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
++        let parsed: Response = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
++        if parsed.translations.len() != chunk.len() {
++            return Err("DeepL answered with a different number of texts".into());
++        }
++        for (src, item) in chunk.iter().zip(parsed.translations) {
++            let same_language = item.detected_source_language.eq_ignore_ascii_case(target_base);
++            let unchanged = item.text.trim().eq_ignore_ascii_case(src.trim());
++            if same_language || unchanged || item.text.trim().is_empty() {
++                continue;
++            }
++            out.insert(src.clone(), item.text);
++        }
++        i = j;
++    }
++    Ok(out)
++}
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index c22cded..dbb53bf 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -27,6 +27,7 @@ mod limusic;
+ mod listenbrainz;
+ mod listentogether;
+ mod local;
++mod deepl;
+ mod lyrics;
+ mod matugen;
+ mod media;
+diff --git a/src-tauri/src/lyrics.rs b/src-tauri/src/lyrics.rs
+index 7ea807b..963b07e 100644
+--- a/src-tauri/src/lyrics.rs
++++ b/src-tauri/src/lyrics.rs
+@@ -235,14 +235,19 @@ pub async fn get_lyrics(
+     req: LyricsRequest,
+     source: Option<String>,
+ ) -> Result<Option<Lyrics>, String> {
++    let video_id = req.video_id.clone();
++    let previewing = source.is_some();
+     let lyrics = match source {
+         Some(id) => preview(state, req, &id).await?,
+         None => cached_or_fetched(state, req).await,
+     };
+-    Ok(lyrics.map(|mut l| {
+-        crate::romanize::fill(&mut l);
+-        l
+-    }))
++    let Some(mut l) = lyrics else { return Ok(None) };
++    crate::romanize::fill(&mut l);
++    // Not for the source picker's preview: that would spend DeepL characters on lyrics nobody keeps.
++    if !previewing {
++        crate::deepl::fill(state, &video_id, &mut l).await;
++    }
++    Ok(Some(l))
+ }
+ 
+ /// The source picker's choice for one song. `Some(id)`: that provider's lyrics, kept for the song
+@@ -268,6 +273,7 @@ pub async fn choose_source(
+         }
+     };
+     crate::romanize::fill(&mut lyrics);
++    crate::deepl::fill(state, &video_id, &mut lyrics).await;
+     Some(lyrics)
+ }
+ 
+diff --git a/ui/src/lib/components/SettingsDialog.svelte b/ui/src/lib/components/SettingsDialog.svelte
+index bff2fc3..b45b68a 100644
+--- a/ui/src/lib/components/SettingsDialog.svelte
++++ b/ui/src/lib/components/SettingsDialog.svelte
+@@ -107,6 +107,8 @@
+ 	let settings = $state<Record<string, string>>({});
+ 	let clients = $state<string[]>([]);
+ 	let proxyInput = $state('');
++	let deeplKeyInput = $state('');
++	let deeplLangInput = $state('ES');
+ 	/// How many blocked artists the section shows before the "show all" toggle. The list is never
+ 	/// truncated, only collapsed: a long one would otherwise push Lyrics and Advanced off the tab.
+ 	const BLOCKED_PREVIEW = 5;
+@@ -438,6 +440,8 @@
+ 			settings = s;
+ 			clients = c;
+ 			proxyInput = s.proxy ?? '';
++			deeplKeyInput = s.deepl_key ?? '';
++			deeplLangInput = s.deepl_lang ?? 'ES';
+ 		} catch (e) {
+ 			toast.error(String(e));
+ 		}
+@@ -759,6 +763,14 @@
+ 		await api.setSetting('disabled_stream_clients', settings.disabled_stream_clients);
+ 	}
+ 
++	async function saveDeepl() {
++		settings.deepl_key = deeplKeyInput.trim();
++		settings.deepl_lang = deeplLangInput.trim().toUpperCase() || 'ES';
++		await api.setSetting('deepl_key', settings.deepl_key);
++		await api.setSetting('deepl_lang', settings.deepl_lang);
++		toast.success(t('toasts.deepl_saved'));
++	}
++
+ 	async function saveProxy() {
+ 		settings.proxy = proxyInput.trim();
+ 		await api.setSetting('proxy', settings.proxy);
+@@ -1192,6 +1204,12 @@
+ 									control: preferWordsSwitch,
+ 									tall: true
+ 								})}
++								{@render row({
++									title: t('settings.playback.deepl_title'),
++									desc: t('settings.playback.deepl_hint'),
++									below: deeplForm,
++									tall: true
++								})}
+ 							</div>
+ 						</section>
+ 						<section class={GROUP} id="settings-karaoke">
+@@ -1690,6 +1708,24 @@
+ 	{/if}
+ {/snippet}
+ 
++{#snippet deeplForm()}
++	<form
++		class="flex gap-2"
++		onsubmit={(e) => {
++			e.preventDefault();
++			saveDeepl();
++		}}
++	>
++		<Input
++			type="password"
++			bind:value={deeplKeyInput}
++			placeholder={t('settings.playback.deepl_key_placeholder')}
++		/>
++		<Input class="w-20" bind:value={deeplLangInput} placeholder="ES" />
++		<Button type="submit" variant="outline">{t('common.save')}</Button>
++	</form>
++{/snippet}
++
+ {#snippet proxyForm()}
+ 	<form
+ 		class="flex gap-2"
+diff --git a/ui/src/lib/components/Titlebar.svelte b/ui/src/lib/components/Titlebar.svelte
+index 2b7c77a..01cd5eb 100644
+--- a/ui/src/lib/components/Titlebar.svelte
++++ b/ui/src/lib/components/Titlebar.svelte
+@@ -139,7 +139,7 @@
+      that don't dismiss it (`onWindowChrome`). -->
+ <header
+ 	data-tauri-drag-region
+-	class="pointer-events-auto relative {ui.theaterOpen ? 'z-0' : 'z-50'} flex h-9 shrink-0 select-none items-center justify-between border-b border-border/60 bg-background"
++	class="pointer-events-auto absolute inset-x-0 top-0 {ui.theaterOpen ? 'z-0' : 'z-50'} flex h-9 select-none items-center justify-between bg-gradient-to-b from-background/90 to-transparent opacity-0 transition-opacity duration-200 focus-within:opacity-100 hover:opacity-100"
+ >
+ 	<!-- Centred on the window, so below about 800px the icons on the right run into it (#688). -->
+ 	<span
+diff --git a/ui/src/lib/locales/en.json b/ui/src/lib/locales/en.json
+index 2038674..f4def1f 100644
+--- a/ui/src/lib/locales/en.json
++++ b/ui/src/lib/locales/en.json
+@@ -933,7 +933,10 @@
+ 			"lyrics_use_source": "Use {name}",
+ 			"lyrics_sources_none": "Every source is off, so no lyrics will be found.",
+ 			"lyrics_prefer_words": "Prefer word-by-word lyrics",
+-			"lyrics_prefer_words_hint": "Word-by-word lyrics from any source beat line-by-line ones from a source above it. The first time a song plays, its lyrics can take a few seconds longer to appear."
++			"lyrics_prefer_words_hint": "Word-by-word lyrics from any source beat line-by-line ones from a source above it. The first time a song plays, its lyrics can take a few seconds longer to appear.",
++			"deepl_title": "Translate lyrics with DeepL",
++			"deepl_hint": "Paste a DeepL API key (the free plan allows 500,000 characters a month) and the language code to translate into, such as ES or ES-419. Each song is translated once and kept on this computer. Applies from the next song.",
++			"deepl_key_placeholder": "DeepL API key"
+ 		},
+ 		"hotkeys": {
+ 			"title": "Global Hotkeys",
+@@ -2067,6 +2070,7 @@
+ 		"font_loaded": "{name} loaded — pick it above",
+ 		"quality_updated": "Audio quality updated",
+ 		"proxy_saved": "Proxy saved — restart to apply",
++		"deepl_saved": "Translation settings saved",
+ 		"caches_cleared": "Caches cleared",
+ 		"synced_partial": "Synced {synced} of {total}. {failed} failed, still saved here.",
+ 		"synced_none": "Nothing synced. {failed} failed, still saved here.",
+diff --git a/ui/src/lib/locales/es.json b/ui/src/lib/locales/es.json
+index ed563dc..a65d9a4 100644
+--- a/ui/src/lib/locales/es.json
++++ b/ui/src/lib/locales/es.json
+@@ -552,6 +552,9 @@
+ 			"videos_first_hint": "Canciones de álbumes y playlists que tengan un video musical inician con el video. Desactiva esto si quieres iniciar con la canción. El interruptor de Canción/Video en el reproductor los cambia de todas formas.",
+ 			"lyrics_prefer_words": "Preferir letras palabra por palabra",
+ 			"lyrics_prefer_words_hint": "Las letras palabra por palabra de cualquier fuente tienen prioridad sobre las sincronizadas línea por línea de una fuente situada por encima. La primera vez que suena una canción, sus letras pueden tardar unos segundos más en aparecer.",
++			"deepl_title": "Traducir letras con DeepL",
++			"deepl_hint": "Pega una clave de la API de DeepL (el plan gratis permite 500 000 caracteres al mes) y el código del idioma de destino, como ES o ES-419. Cada canción se traduce una vez y se guarda en este equipo. Se aplica desde la siguiente canción.",
++			"deepl_key_placeholder": "Clave de la API de DeepL",
+ 			"auto_pause_other_audio": "Pausar cuando otras aplicaciones reproducen medios",
+ 			"auto_pause_other_audio_hint": "Pausa mientras otra aplicación, como una pestaña de navegador o un reproductor de video, reproducen medios, y se reproduce cuando paran. Sonidos de notificación o juegos no cuentan.",
+ 			"crossfade_lyrics_paused": "En pausa mientras editas o revisas letras para que el final de la canción no se corte."
+@@ -1237,6 +1240,7 @@
+ 		"font_loaded": "{name} cargada — selecciónala arriba",
+ 		"quality_updated": "Calidad de audio actualizada",
+ 		"proxy_saved": "Proxy guardado — reinicia para aplicar",
++		"deepl_saved": "Ajustes de traducción guardados",
+ 		"caches_cleared": "Cachés limpiados",
+ 		"synced_partial": "Sincronizados {synced} de {total}. {failed} fallaron, aún guardados aquí.",
+ 		"synced_none": "No se sincronizó nada. {failed} fallaron, aún guardados aquí.",
+diff --git a/ui/src/lib/shortcuts.ts b/ui/src/lib/shortcuts.ts
+index e7ae864..ad41b35 100644
+--- a/ui/src/lib/shortcuts.ts
++++ b/ui/src/lib/shortcuts.ts
+@@ -143,6 +143,11 @@ export function initShortcuts(mini = false) {
+ 			case 'k':
+ 				ui.paletteOpen = !ui.paletteOpen;
+ 				break;
++			// Ctrl+T: modo teatro (pantalla completa) sin buscar el botón de la barra.
++			case 't':
++				if (mini || !playback.now) return;
++				ui.theaterOpen = !ui.theaterOpen;
++				break;
+ 			case 'e':
+ 				// With nothing playing there is no view to open (the layout renders it behind
+ 				// `playback.now`), and flipping the flag anyway would ambush the next play.

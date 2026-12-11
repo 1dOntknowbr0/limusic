@@ -1,0 +1,22 @@
+diff --git a/ui/src/lib/components/TheaterMode.svelte b/ui/src/lib/components/TheaterMode.svelte
+index 7d7f43c..827d1c1 100644
+--- a/ui/src/lib/components/TheaterMode.svelte
++++ b/ui/src/lib/components/TheaterMode.svelte
+@@ -547,7 +547,7 @@
+ 			     (cqw/cqh) instead of guessing at the window. -->
+ 			<div
+ 				class="flex min-w-0 flex-1 items-center justify-center [container-type:size]"
+-				style="padding-bottom:{dockH}px;flex-grow:var(--theater-pic-grow,1.8)"
++				style="padding-bottom:{dockH}px;flex:var(--theater-pic-grow,1.8) 1 0%"
+ 				data-theater-pic
+ 			>
+ 				<div style="--side:{side};width:var(--side)">
+@@ -708,7 +708,7 @@
+ 					class="min-h-0 min-w-0 flex-col overflow-hidden [&_[data-line]]:text-[length:var(--theater-lyrics-size,1.5em)] [&_*]:[scrollbar-width:none] [&_*::-webkit-scrollbar]:hidden {noLyrics
+ 						? 'hidden'
+ 						: 'flex'}"
+-					style="padding-bottom:{roomFree ? headerH : `${dockH}px`};flex-grow:var(--theater-lyrics-grow,1)"
++					style="padding-bottom:{roomFree ? headerH : `${dockH}px`};flex:var(--theater-lyrics-grow,1) 1 0%"
+ 				>
+ 					<LyricsView expanded bind:missing={noLyrics} />
+ 				</div>

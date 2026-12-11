@@ -296,7 +296,7 @@ pub async fn get_queue(state: St<'_>) -> Result<serde_json::Value, String> {
 /// `visitor_data`) and internal blobs (`queue_json`, `queue_index`, `queue_position`) never cross
 /// into the webview: they'd otherwise ship the login credential to the renderer on every open, and
 /// the webview can't overwrite them either.
-pub(crate) const UI_SETTINGS: [&str; 34] = [
+pub(crate) const UI_SETTINGS: [&str; 36] = [
     "volume",
     "proxy",
     "quality",
@@ -319,6 +319,8 @@ pub(crate) const UI_SETTINGS: [&str; 34] = [
     "update_channel",
     "lyrics_providers",
     "lyrics_prefer_words",
+    "deepl_key",
+    "deepl_lang",
     "music_videos",
     "videos_first",
     "ambient_light",

@@ -978,6 +978,49 @@ impl Db {
         );
     }
 
+    // --- lyric translations (deepl.rs) -------------------------------------------------------
+
+    const TRANSLATION_SCHEMA: &'static str = "CREATE TABLE IF NOT EXISTS translation_cache (
+        video_id TEXT NOT NULL,
+        lang     TEXT NOT NULL,
+        fp       TEXT NOT NULL,
+        lines    TEXT NOT NULL,
+        PRIMARY KEY (video_id, lang)
+    )";
+
+    /// The kept translation of a song's lines, one entry per line, if it was made for these exact
+    /// lyrics (`fp`) in this language.
+    pub fn get_translation(
+        &self,
+        video_id: &str,
+        lang: &str,
+        fp: &str,
+    ) -> Option<Vec<Option<String>>> {
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute_batch(Self::TRANSLATION_SCHEMA);
+        let (stored_fp, json): (String, String) = conn
+            .query_row(
+                "SELECT fp, lines FROM translation_cache WHERE video_id = ?1 AND lang = ?2",
+                rusqlite::params![video_id, lang],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()?;
+        if stored_fp != fp {
+            return None;
+        }
+        serde_json::from_str(&json).ok()
+    }
+
+    pub fn put_translation(&self, video_id: &str, lang: &str, fp: &str, lines: &[Option<String>]) {
+        let Ok(json) = serde_json::to_string(lines) else { return };
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute_batch(Self::TRANSLATION_SCHEMA);
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO translation_cache(video_id, lang, fp, lines) VALUES(?1, ?2, ?3, ?4)",
+            rusqlite::params![video_id, lang, fp, json],
+        );
+    }
+
     // --- listening history (the stats page, #396, and the On Repeat playlist) -----------------
 
     /// Count a play: the song's latest metadata into `listen_songs` and a `listens` row holding the

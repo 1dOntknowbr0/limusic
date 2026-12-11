@@ -138,8 +138,9 @@
      an open dialog sets `pointer-events: none` on <body>; `data-window-control` marks the buttons
      that don't dismiss it (`onWindowChrome`). -->
 <header
+	id="title-bar"
 	data-tauri-drag-region
-	class="pointer-events-auto relative {ui.theaterOpen ? 'z-0' : 'z-50'} flex h-9 shrink-0 select-none items-center justify-between border-b border-border/60 bg-background"
+	class="pointer-events-auto absolute inset-x-0 top-0 {ui.theaterOpen ? 'z-0' : 'z-50'} flex h-9 select-none items-center justify-between bg-gradient-to-b from-background/90 to-transparent opacity-0 transition-opacity duration-200 focus-within:opacity-100 hover:opacity-100"
 >
 	<!-- Centred on the window, so below about 800px the icons on the right run into it (#688). -->
 	<span

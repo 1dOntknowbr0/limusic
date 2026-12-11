@@ -552,6 +552,9 @@
 			"videos_first_hint": "Canciones de álbumes y playlists que tengan un video musical inician con el video. Desactiva esto si quieres iniciar con la canción. El interruptor de Canción/Video en el reproductor los cambia de todas formas.",
 			"lyrics_prefer_words": "Preferir letras palabra por palabra",
 			"lyrics_prefer_words_hint": "Las letras palabra por palabra de cualquier fuente tienen prioridad sobre las sincronizadas línea por línea de una fuente situada por encima. La primera vez que suena una canción, sus letras pueden tardar unos segundos más en aparecer.",
+			"deepl_title": "Traducir letras con DeepL",
+			"deepl_hint": "Pega una clave de la API de DeepL (el plan gratis permite 500 000 caracteres al mes) y el código del idioma de destino, como ES o ES-419. Cada canción se traduce una vez y se guarda en este equipo. Se aplica desde la siguiente canción.",
+			"deepl_key_placeholder": "Clave de la API de DeepL",
 			"auto_pause_other_audio": "Pausar cuando otras aplicaciones reproducen medios",
 			"auto_pause_other_audio_hint": "Pausa mientras otra aplicación, como una pestaña de navegador o un reproductor de video, reproducen medios, y se reproduce cuando paran. Sonidos de notificación o juegos no cuentan.",
 			"crossfade_lyrics_paused": "En pausa mientras editas o revisas letras para que el final de la canción no se corte."
@@ -1237,6 +1240,7 @@
 		"font_loaded": "{name} cargada — selecciónala arriba",
 		"quality_updated": "Calidad de audio actualizada",
 		"proxy_saved": "Proxy guardado — reinicia para aplicar",
+		"deepl_saved": "Ajustes de traducción guardados",
 		"caches_cleared": "Cachés limpiados",
 		"synced_partial": "Sincronizados {synced} de {total}. {failed} fallaron, aún guardados aquí.",
 		"synced_none": "No se sincronizó nada. {failed} fallaron, aún guardados aquí.",

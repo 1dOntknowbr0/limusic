@@ -1,0 +1,47 @@
+diff --git a/src-tauri/src/state.rs b/src-tauri/src/state.rs
+index b9ad590..2f5834c 100644
+--- a/src-tauri/src/state.rs
++++ b/src-tauri/src/state.rs
+@@ -7475,7 +7475,12 @@ fn loudness_gain(loudness_db: Option<f64>) -> Option<f64> {
+ 
+ /// This window draws music videos with mpv (nativevideo.rs) rather than a `<video>` element.
+ pub fn native_video() -> bool {
+-    #[cfg(any(target_os = "linux", windows))]
++    // Windows: the picture stays in the page's own <video> element. With mpv drawing it under the
++    // window the page never holds the frames, so nothing in the page (the glass background in
++    // GlassBackdrop) can follow the video's colours. Delete this line to go back to mpv.
++    #[cfg(windows)]
++    return false;
++    #[cfg(target_os = "linux")]
+     return crate::nativevideo::available();
+     #[cfg(not(any(target_os = "linux", windows)))]
+     false
+diff --git a/ui/src/lib/components/GlassBackdrop.svelte b/ui/src/lib/components/GlassBackdrop.svelte
+index 3540bc1..1fb5163 100644
+--- a/ui/src/lib/components/GlassBackdrop.svelte
++++ b/ui/src/lib/components/GlassBackdrop.svelte
+@@ -12,6 +12,15 @@
+ 	/** A video frame is on the canvas and current, so it shows instead of the cover. */
+ 	let live = $state(false);
+ 
++	/** While mpv draws the picture under the page (Linux), its hole is cut out of this layer. */
++	const clip = $derived.by(() => {
++		const h = video.hole;
++		if (!h) return 'none';
++		const r = h.x + h.w;
++		const b = h.y + h.h;
++		return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${h.x}px ${h.y}px, ${r}px ${h.y}px, ${r}px ${b}px, ${h.x}px ${b}px, ${h.x}px ${h.y}px)`;
++	});
++
+ 	const art = $derived(playback.now?.thumbnail ? thumb(playback.now.thumbnail, 160) : null);
+ 
+ 	$effect(() => {
+@@ -42,7 +51,7 @@
+ 	});
+ </script>
+ 
+-<div id="glass-bg" aria-hidden="true">
++<div id="glass-bg" aria-hidden="true" style="clip-path:{clip}">
+ 	{#if art}
+ 		<img src={art} alt="" class="layer" style="opacity:{live ? 0 : 1}" />
+ 	{/if}

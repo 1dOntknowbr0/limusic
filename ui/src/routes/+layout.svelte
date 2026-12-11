@@ -50,6 +50,7 @@
 	import { handleImportDrop, initImport } from '$lib/import.svelte';
 	import MiniPlayer from '$lib/components/MiniPlayer.svelte';
 	import NowPlaying from '$lib/components/NowPlaying.svelte';
+	import GlassBackdrop from '$lib/components/GlassBackdrop.svelte';
 	import TheaterMode from '$lib/components/TheaterMode.svelte';
 	import Recap from '$lib/components/Recap.svelte';
 	import VideoSurface from '$lib/components/VideoSurface.svelte';
@@ -57,7 +58,7 @@
 	import KeyboardShortcuts from '$lib/components/KeyboardShortcuts.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { auth, initApp, np, pageCover, playback, prefs, toast, ui } from '$lib/player.svelte';
-	import { diagnostics, isLocalId } from '$lib/api';
+	import { customCss, diagnostics, isLocalId } from '$lib/api';
 	import { copyText } from '$lib/clipboard';
 	import { video } from '$lib/video.svelte';
 	import { initWin, windowCorners } from '$lib/win.svelte';
@@ -232,7 +233,22 @@
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		initImport();
+		// The user's own stylesheet (custom.css in the app data folder): applied on start and again
+		// whenever the window regains focus, so an edit shows up on switching back to Limusic.
+		const userStyle = document.createElement('style');
+		userStyle.id = 'user-css';
+		document.head.appendChild(userStyle);
+		const loadUserCss = () =>
+			customCss()
+				.then((css) => {
+					if (userStyle.textContent !== css) userStyle.textContent = css;
+				})
+				.catch(() => {});
+		loadUserCss();
+		window.addEventListener('focus', loadUserCss);
 		return () => {
+			window.removeEventListener('focus', loadUserCss);
+			userStyle.remove();
 			clearInterval(updateTimer);
 			teardownApp();
 			teardownLimusic();
@@ -275,7 +291,7 @@
 	<div
 		data-app-shell
 		data-video-hole={video.hole ? '' : undefined}
-		class="relative flex h-screen flex-col overflow-hidden text-foreground {video.hole
+		class="relative isolate flex h-screen flex-col overflow-hidden text-foreground {video.hole
 			? ''
 			: 'bg-background'} {windowCorners()} {ui.theaterOpen && video.hole ? 'invisible' : ''}"
 	>
@@ -291,6 +307,7 @@
 					.h}px;box-shadow:0 0 0 100vmax var(--background)"
 			></div>
 		{/if}
+		<GlassBackdrop />
 		<ResizeBorders />
 		<Titlebar />
 		<!-- relative: the queue and lyrics panels are absolute overlays inside it (see QueuePanel). -->

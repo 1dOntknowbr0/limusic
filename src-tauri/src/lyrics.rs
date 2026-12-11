@@ -235,14 +235,19 @@ pub async fn get_lyrics(
     req: LyricsRequest,
     source: Option<String>,
 ) -> Result<Option<Lyrics>, String> {
+    let video_id = req.video_id.clone();
+    let previewing = source.is_some();
     let lyrics = match source {
         Some(id) => preview(state, req, &id).await?,
         None => cached_or_fetched(state, req).await,
     };
-    Ok(lyrics.map(|mut l| {
-        crate::romanize::fill(&mut l);
-        l
-    }))
+    let Some(mut l) = lyrics else { return Ok(None) };
+    crate::romanize::fill(&mut l);
+    // Not for the source picker's preview: that would spend DeepL characters on lyrics nobody keeps.
+    if !previewing {
+        crate::deepl::fill(state, &video_id, &mut l).await;
+    }
+    Ok(Some(l))
 }
 
 /// The source picker's choice for one song. `Some(id)`: that provider's lyrics, kept for the song
@@ -268,6 +273,7 @@ pub async fn choose_source(
         }
     };
     crate::romanize::fill(&mut lyrics);
+    crate::deepl::fill(state, &video_id, &mut lyrics).await;
     Some(lyrics)
 }
 

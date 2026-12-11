@@ -933,7 +933,10 @@
 			"lyrics_use_source": "Use {name}",
 			"lyrics_sources_none": "Every source is off, so no lyrics will be found.",
 			"lyrics_prefer_words": "Prefer word-by-word lyrics",
-			"lyrics_prefer_words_hint": "Word-by-word lyrics from any source beat line-by-line ones from a source above it. The first time a song plays, its lyrics can take a few seconds longer to appear."
+			"lyrics_prefer_words_hint": "Word-by-word lyrics from any source beat line-by-line ones from a source above it. The first time a song plays, its lyrics can take a few seconds longer to appear.",
+			"deepl_title": "Translate lyrics with DeepL",
+			"deepl_hint": "Paste a DeepL API key (the free plan allows 500,000 characters a month) and the language code to translate into, such as ES or ES-419. Each song is translated once and kept on this computer. Applies from the next song.",
+			"deepl_key_placeholder": "DeepL API key"
 		},
 		"hotkeys": {
 			"title": "Global Hotkeys",
@@ -2067,6 +2070,7 @@
 		"font_loaded": "{name} loaded — pick it above",
 		"quality_updated": "Audio quality updated",
 		"proxy_saved": "Proxy saved — restart to apply",
+		"deepl_saved": "Translation settings saved",
 		"caches_cleared": "Caches cleared",
 		"synced_partial": "Synced {synced} of {total}. {failed} failed, still saved here.",
 		"synced_none": "Nothing synced. {failed} failed, still saved here.",

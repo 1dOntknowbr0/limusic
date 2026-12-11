@@ -143,6 +143,11 @@ export function initShortcuts(mini = false) {
 			case 'k':
 				ui.paletteOpen = !ui.paletteOpen;
 				break;
+			// Ctrl+T: modo teatro (pantalla completa) sin buscar el botón de la barra.
+			case 't':
+				if (mini || !playback.now) return;
+				ui.theaterOpen = !ui.theaterOpen;
+				break;
 			case 'e':
 				// With nothing playing there is no view to open (the layout renders it behind
 				// `playback.now`), and flipping the flag anyway would ambush the next play.

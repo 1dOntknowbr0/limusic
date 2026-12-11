@@ -1,0 +1,127 @@
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index dbb53bf..6bb0b2c 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -29,6 +29,7 @@ mod listentogether;
+ mod local;
+ mod deepl;
+ mod lyrics;
++mod usercss;
+ mod matugen;
+ mod media;
+ mod mini;
+@@ -1716,6 +1717,8 @@ pub fn run() {
+             commands::lyrics_editor_source,
+             commands::lyrics_word_readings,
+             commands::lyrics_romanize,
++            usercss::custom_css,
++            usercss::custom_css_path,
+             commands::limusic_providers,
+             commands::limusic_status,
+             commands::limusic_sign_in,
+diff --git a/src-tauri/src/usercss.rs b/src-tauri/src/usercss.rs
+new file mode 100644
+index 0000000..ad9fe72
+--- /dev/null
++++ b/src-tauri/src/usercss.rs
+@@ -0,0 +1,26 @@
++//! The user's own stylesheet: `custom.css` in the app data folder.
++//!
++//! The SPA asks for it on start and again every time the window regains focus, so editing the
++//! file and switching back to Limusic is all it takes to see a change. No file, no effect.
++
++use tauri::{AppHandle, Manager};
++
++fn file(app: &AppHandle) -> Option<std::path::PathBuf> {
++    app.path().app_data_dir().ok().map(|d| d.join("custom.css"))
++}
++
++/// The stylesheet's text, or an empty string when there is none (or it can't be read).
++#[tauri::command]
++pub fn custom_css(app: AppHandle) -> String {
++    file(&app).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
++}
++
++/// Where `custom.css` goes. Creates the folder so the user can drop the file straight in.
++#[tauri::command]
++pub fn custom_css_path(app: AppHandle) -> Option<String> {
++    let p = file(&app)?;
++    if let Some(dir) = p.parent() {
++        let _ = std::fs::create_dir_all(dir);
++    }
++    Some(p.to_string_lossy().into_owned())
++}
+diff --git a/ui/src/lib/api.ts b/ui/src/lib/api.ts
+index 6de0ebb..de77665 100644
+--- a/ui/src/lib/api.ts
++++ b/ui/src/lib/api.ts
+@@ -574,6 +574,9 @@ export interface PlaybackSnapshot {
+ }
+ export const getPlayback = () => invoke<PlaybackSnapshot>('get_playback');
+ 
++export const customCss = () => invoke<string>('custom_css');
++export const customCssPath = () => invoke<string | null>('custom_css_path');
++
+ // --- settings (context/11) -----------------------------------------------------------------
+ export const getSettings = () => invoke<Record<string, string>>('get_settings');
+ export const setSetting = (key: string, value: string) =>
+diff --git a/ui/src/lib/components/NowPlaying.svelte b/ui/src/lib/components/NowPlaying.svelte
+index 166b97f..619d252 100644
+--- a/ui/src/lib/components/NowPlaying.svelte
++++ b/ui/src/lib/components/NowPlaying.svelte
+@@ -392,6 +392,7 @@
+      (docs/UI-PERFORMANCE.md). -->
+ {#snippet tabs()}
+ 	<div
++		id="side-panel"
+ 		class="flex min-h-0 flex-col {big
+ 			? 'flex-1'
+ 			: `w-full md:w-[22rem] xl:w-[26rem] ${stage ? 'border-l border-foreground/10 bg-background/55' : ''}`} {stage
+diff --git a/ui/src/lib/components/Titlebar.svelte b/ui/src/lib/components/Titlebar.svelte
+index 01cd5eb..92122b2 100644
+--- a/ui/src/lib/components/Titlebar.svelte
++++ b/ui/src/lib/components/Titlebar.svelte
+@@ -138,6 +138,7 @@
+      an open dialog sets `pointer-events: none` on <body>; `data-window-control` marks the buttons
+      that don't dismiss it (`onWindowChrome`). -->
+ <header
++	id="title-bar"
+ 	data-tauri-drag-region
+ 	class="pointer-events-auto absolute inset-x-0 top-0 {ui.theaterOpen ? 'z-0' : 'z-50'} flex h-9 select-none items-center justify-between bg-gradient-to-b from-background/90 to-transparent opacity-0 transition-opacity duration-200 focus-within:opacity-100 hover:opacity-100"
+ >
+diff --git a/ui/src/routes/+layout.svelte b/ui/src/routes/+layout.svelte
+index c06fd85..c9fd3a7 100644
+--- a/ui/src/routes/+layout.svelte
++++ b/ui/src/routes/+layout.svelte
+@@ -57,7 +57,7 @@
+ 	import KeyboardShortcuts from '$lib/components/KeyboardShortcuts.svelte';
+ 	import { Button } from '$lib/components/ui/button';
+ 	import { auth, initApp, np, pageCover, playback, prefs, toast, ui } from '$lib/player.svelte';
+-	import { diagnostics, isLocalId } from '$lib/api';
++	import { customCss, diagnostics, isLocalId } from '$lib/api';
+ 	import { copyText } from '$lib/clipboard';
+ 	import { video } from '$lib/video.svelte';
+ 	import { initWin, windowCorners } from '$lib/win.svelte';
+@@ -232,7 +232,22 @@
+ 		const teardownZoom = initZoom();
+ 		const teardownShortcuts = initShortcuts();
+ 		initImport();
++		// The user's own stylesheet (custom.css in the app data folder): applied on start and again
++		// whenever the window regains focus, so an edit shows up on switching back to Limusic.
++		const userStyle = document.createElement('style');
++		userStyle.id = 'user-css';
++		document.head.appendChild(userStyle);
++		const loadUserCss = () =>
++			customCss()
++				.then((css) => {
++					if (userStyle.textContent !== css) userStyle.textContent = css;
++				})
++				.catch(() => {});
++		loadUserCss();
++		window.addEventListener('focus', loadUserCss);
+ 		return () => {
++			window.removeEventListener('focus', loadUserCss);
++			userStyle.remove();
+ 			clearInterval(updateTimer);
+ 			teardownApp();
+ 			teardownLimusic();

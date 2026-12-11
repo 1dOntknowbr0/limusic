@@ -27,7 +27,9 @@ mod limusic;
 mod listenbrainz;
 mod listentogether;
 mod local;
+mod deepl;
 mod lyrics;
+mod usercss;
 mod matugen;
 mod media;
 mod mini;
@@ -1715,6 +1717,8 @@ pub fn run() {
             commands::lyrics_editor_source,
             commands::lyrics_word_readings,
             commands::lyrics_romanize,
+            usercss::custom_css,
+            usercss::custom_css_path,
             commands::limusic_providers,
             commands::limusic_status,
             commands::limusic_sign_in,

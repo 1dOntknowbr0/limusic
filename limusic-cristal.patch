@@ -1,0 +1,135 @@
+diff --git a/ui/src/lib/components/GlassBackdrop.svelte b/ui/src/lib/components/GlassBackdrop.svelte
+new file mode 100644
+index 0000000..3540bc1
+--- /dev/null
++++ b/ui/src/lib/components/GlassBackdrop.svelte
+@@ -0,0 +1,76 @@
++<script lang="ts">
++	// The window's background: a heavily blurred copy of what is playing. While a music video is
++	// moving it follows the video's frames (a 48x27 sample taken ~8 times a second, which the
++	// browser scales up and softens: next to no work); otherwise it shows the cover. It sits behind
++	// everything in the app shell, so the sidebar, the player bar and the panels can be glass.
++	// Turn it off from custom.css with `#glass-bg { display: none }`.
++	import { playback } from '$lib/player.svelte';
++	import { thumb } from '$lib/thumb';
++	import { video, view, videoElement } from '$lib/video.svelte';
++
++	let canvas: HTMLCanvasElement;
++	/** A video frame is on the canvas and current, so it shows instead of the cover. */
++	let live = $state(false);
++
++	const art = $derived(playback.now?.thumbnail ? thumb(playback.now.thumbnail, 160) : null);
++
++	$effect(() => {
++		const ctx = canvas.getContext('2d');
++		if (!ctx) return;
++		const timer = setInterval(() => {
++			if (!view.visible || document.hidden) return;
++			const v = videoElement();
++			if (!v || v.paused || v.readyState < 2 || !v.videoWidth) {
++				if (live) live = false;
++				return;
++			}
++			try {
++				ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
++				if (!live) live = true;
++			} catch {
++				if (live) live = false;
++			}
++		}, 125);
++		return () => clearInterval(timer);
++	});
++
++	// A new track starts on its cover, whatever the last video left on the canvas.
++	$effect(() => {
++		playback.now?.videoId;
++		video.url;
++		live = false;
++	});
++</script>
++
++<div id="glass-bg" aria-hidden="true">
++	{#if art}
++		<img src={art} alt="" class="layer" style="opacity:{live ? 0 : 1}" />
++	{/if}
++	<canvas bind:this={canvas} width="48" height="27" class="layer" style="opacity:{live ? 1 : 0}"
++	></canvas>
++	<div class="dim"></div>
++</div>
++
++<style>
++	#glass-bg {
++		position: absolute;
++		inset: 0;
++		z-index: -1;
++		overflow: hidden;
++		pointer-events: none;
++	}
++	.layer {
++		position: absolute;
++		inset: -8%;
++		width: 116%;
++		height: 116%;
++		object-fit: cover;
++		filter: blur(var(--glass-bg-blur, 40px)) saturate(var(--glass-bg-saturate, 1.5));
++		transition: opacity 0.7s ease;
++	}
++	.dim {
++		position: absolute;
++		inset: 0;
++		background: rgb(0 0 0 / var(--glass-bg-dim, 0.45));
++	}
++</style>
+diff --git a/ui/src/lib/components/PlayerBar.svelte b/ui/src/lib/components/PlayerBar.svelte
+index b67da24..ad95efb 100644
+--- a/ui/src/lib/components/PlayerBar.svelte
++++ b/ui/src/lib/components/PlayerBar.svelte
+@@ -176,6 +176,7 @@
+      stays a plain region rather than becoming a focusable control wrapping every other control. -->
+ <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
+ <footer
++	id="player-bar"
+ 	data-player-bar
+ 	data-playing={playback.paused ? 'false' : 'true'}
+ 	onpointerdown={(e) => (pressedControl = isControl(e.target))}
+diff --git a/ui/src/lib/components/Sidebar.svelte b/ui/src/lib/components/Sidebar.svelte
+index 8eb36ad..414337e 100644
+--- a/ui/src/lib/components/Sidebar.svelte
++++ b/ui/src/lib/components/Sidebar.svelte
+@@ -145,6 +145,7 @@
+ </script>
+ 
+ <aside
++	id="sidebar"
+ 	data-nav-rail
+ 	class="flex h-full w-16 shrink-0 flex-col border-r bg-sidebar p-3 text-sidebar-foreground {wide(
+ 		'lg:w-60'
+diff --git a/ui/src/routes/+layout.svelte b/ui/src/routes/+layout.svelte
+index c9fd3a7..877ef6b 100644
+--- a/ui/src/routes/+layout.svelte
++++ b/ui/src/routes/+layout.svelte
+@@ -50,6 +50,7 @@
+ 	import { handleImportDrop, initImport } from '$lib/import.svelte';
+ 	import MiniPlayer from '$lib/components/MiniPlayer.svelte';
+ 	import NowPlaying from '$lib/components/NowPlaying.svelte';
++	import GlassBackdrop from '$lib/components/GlassBackdrop.svelte';
+ 	import TheaterMode from '$lib/components/TheaterMode.svelte';
+ 	import Recap from '$lib/components/Recap.svelte';
+ 	import VideoSurface from '$lib/components/VideoSurface.svelte';
+@@ -290,7 +291,7 @@
+ 	<div
+ 		data-app-shell
+ 		data-video-hole={video.hole ? '' : undefined}
+-		class="relative flex h-screen flex-col overflow-hidden text-foreground {video.hole
++		class="relative isolate flex h-screen flex-col overflow-hidden text-foreground {video.hole
+ 			? ''
+ 			: 'bg-background'} {windowCorners()} {ui.theaterOpen && video.hole ? 'invisible' : ''}"
+ 	>
+@@ -306,6 +307,7 @@
+ 					.h}px;box-shadow:0 0 0 100vmax var(--background)"
+ 			></div>
+ 		{/if}
++		<GlassBackdrop />
+ 		<ResizeBorders />
+ 		<Titlebar />
+ 		<!-- relative: the queue and lyrics panels are absolute overlays inside it (see QueuePanel). -->

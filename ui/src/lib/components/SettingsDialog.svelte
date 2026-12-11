@@ -107,6 +107,8 @@
 	let settings = $state<Record<string, string>>({});
 	let clients = $state<string[]>([]);
 	let proxyInput = $state('');
+	let deeplKeyInput = $state('');
+	let deeplLangInput = $state('ES');
 	/// How many blocked artists the section shows before the "show all" toggle. The list is never
 	/// truncated, only collapsed: a long one would otherwise push Lyrics and Advanced off the tab.
 	const BLOCKED_PREVIEW = 5;
@@ -438,6 +440,8 @@
 			settings = s;
 			clients = c;
 			proxyInput = s.proxy ?? '';
+			deeplKeyInput = s.deepl_key ?? '';
+			deeplLangInput = s.deepl_lang ?? 'ES';
 		} catch (e) {
 			toast.error(String(e));
 		}
@@ -757,6 +761,14 @@
 		else set.add(name);
 		settings.disabled_stream_clients = [...set].join(',');
 		await api.setSetting('disabled_stream_clients', settings.disabled_stream_clients);
+	}
+
+	async function saveDeepl() {
+		settings.deepl_key = deeplKeyInput.trim();
+		settings.deepl_lang = deeplLangInput.trim().toUpperCase() || 'ES';
+		await api.setSetting('deepl_key', settings.deepl_key);
+		await api.setSetting('deepl_lang', settings.deepl_lang);
+		toast.success(t('toasts.deepl_saved'));
 	}
 
 	async function saveProxy() {
@@ -1190,6 +1202,12 @@
 									title: t('settings.playback.lyrics_prefer_words'),
 									desc: t('settings.playback.lyrics_prefer_words_hint'),
 									control: preferWordsSwitch,
+									tall: true
+								})}
+								{@render row({
+									title: t('settings.playback.deepl_title'),
+									desc: t('settings.playback.deepl_hint'),
+									below: deeplForm,
 									tall: true
 								})}
 							</div>
@@ -1688,6 +1706,24 @@
 			</Button>
 		</div>
 	{/if}
+{/snippet}
+
+{#snippet deeplForm()}
+	<form
+		class="flex gap-2"
+		onsubmit={(e) => {
+			e.preventDefault();
+			saveDeepl();
+		}}
+	>
+		<Input
+			type="password"
+			bind:value={deeplKeyInput}
+			placeholder={t('settings.playback.deepl_key_placeholder')}
+		/>
+		<Input class="w-20" bind:value={deeplLangInput} placeholder="ES" />
+		<Button type="submit" variant="outline">{t('common.save')}</Button>
+	</form>
 {/snippet}
 
 {#snippet proxyForm()}

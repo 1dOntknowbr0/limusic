@@ -574,6 +574,9 @@ export interface PlaybackSnapshot {
 }
 export const getPlayback = () => invoke<PlaybackSnapshot>('get_playback');
 
+export const customCss = () => invoke<string>('custom_css');
+export const customCssPath = () => invoke<string | null>('custom_css_path');
+
 // --- settings (context/11) -----------------------------------------------------------------
 export const getSettings = () => invoke<Record<string, string>>('get_settings');
 export const setSetting = (key: string, value: string) =>
